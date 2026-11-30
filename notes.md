@@ -92,8 +92,27 @@ EntraIdSignInEvents
 
 ---
 
-### Clarifications Needed
+### Why the Device Duplication / Passkey Cloning Attempt Failed
 
-1. **IP Assignment Across Devices:** Which of the two IPs (`192.168.1.172` vs. `192.168.1.206`) belonged to the original `iPhone_Device` and which belonged to the second/restored iOS device, and were both devices tested on a local NAT/Wi-Fi lab subnet?
-2. **Enrollment vs. MAM-Only BYOD Mode:** Is `iPhone_Device` enrolled in Intune MDM (User Enrollment / Device Enrollment) or managed solely via Intune App Protection Policies (MAM without enrollment)?
-3. **Observed Failure Point:** Did the test fail at the **Barclays sign-in prompt** inside Microsoft Authenticator (e.g., blocked by Conditional Access / missing credentials) or when attempting to **invoke the restored passkey** directly without signing in?
+According to Microsoft's official documentation for Microsoft Entra ID Passkeys (FIDO2) and Microsoft Authenticator cloud backup, the attempt failed for three architectural reasons:
+
+1. **Device-Bound Private Keys Never Leave the Original Hardware:** Passkeys stored in Microsoft Authenticator are **device-bound passkeys**—meaning the cryptographic private key is generated and sealed inside the original iPhone's hardware security module (Secure Enclave) and can never be exported, synced, or cloned onto another device.
+2. **Authenticator iCloud Backup Only Saves Work Account Names—Not Credentials or Passkeys:** On iOS, backing up Microsoft Authenticator to iCloud saves only the **account display name** for work or school accounts (alongside third-party TOTP codes), explicitly excluding work/school credentials and device-bound passkeys.
+3. **Fresh Authentication & New Passkey Registration Are Required After Restore:** When Microsoft Authenticator is restored onto a second or new iOS device from iCloud backup, the user must sign in again to their work account (`Barclays`) and register a brand-new passkey for that device rather than reusing the old device's passkey.
+
+---
+
+### Jira Comment (Root Cause & Closing Note)
+
+> **Investigation Summary & Root Cause – Device Duplication (iOS) (`CLIENT\A12345`)**
+> * **Activity Reviewed:** Reviewed test activity for user `CLIENT\A12345` across IPs `192.168.1.172` and `192.168.1.206` (`iPhone_Device`) on `04/11/2026 10:33 AM UTC` (`Successful: Fail`).
+> * **Why It Failed (Root Cause):**
+> 1. **Device-Bound Cryptography:** Passkeys stored in Microsoft Authenticator are device-bound—the private key is locked to the original iPhone's hardware and cannot be cloned or exported to a duplicate device.
+> 2. **iCloud Backup Scope Limitation:** While a BYOD user can back up Microsoft Authenticator to iCloud, Microsoft's backup design only preserves the **account name** for work/school accounts and does not transfer work credentials or device-bound passkeys.
+> 3. **Mandatory Re-Authentication:** Restoring Authenticator on a second iOS device requires signing in to Barclays again and registering a separate passkey on the new device, preventing passkey duplication.
+> 
+> 
+> * **Telemetry & Tooling Note:** Checked logs in Entra, Intune, Splunk, and Defender do not directly show on-device iCloud backup-restore actions, installation attempts, or local exploits (no MTD/Defender for Mobile Endpoint or mobile OS device logs are collected). Unrelated logs have been excluded.
+> * **Conclusion:** Expected control behavior (`Successful: Fail`). Passkey duplication via iOS backup restore was prevented. Closing ticket.
+> 
+>
