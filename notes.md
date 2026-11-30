@@ -103,3 +103,81 @@ index=* "82.34.244.83" earliest="10/26/2026:11:30:00" latest="10/26/2026:11:50:0
 1. **Passkey Type & Flow:** Was this a **device-bound passkey** (such as in Microsoft Authenticator on the Android work profile) or a **passkey stored in another authenticator/password manager**, and what exact sign-in error codes or prompt states were observed during the 7+ attempts?
 2. **Lockout Scope & Policy Details:** Was the reported "password threshold is 5" from an on-premises AD/identity policy, a custom Entra Smart Lockout setting, or another authentication policy, and was the test run from a familiar or unfamiliar location relative to `CLIENT\A12345`'s sign-in history?
 3. **Device Naming & Enrolment Mode:** Was `Pixel_8A` enrolled as an Android Enterprise **personally owned work profile** (BYOD) rather than a corporate-owned work profile, and does `AndroidForWork_12` in the template represent a separate test device or naming placeholder?
+
+Because the device is an **unregistered BYOD** endpoint with no mobile endpoint agent or mobile device logs shipped to Defender, Defender XDR **Advanced Hunting** (KQL) will not show on-device installation attempts, local exploits, or mobile OS prompt states. Instead, pivot on **source IP (`82.34.244.83`)**, **user identity (`A12345` / `CLIENT\A12345`)**, and the incident window around **`26/10/2026 11:39 UTC`** across identity and cloud activity tables.
+
+> **Jira Logging Reminder:** If these Defender queries only surface IP/account/cloud session telemetry and do not show installation attempts, exploits, or unregistered BYOD device-side activity, note that in a Jira comment and do not attach irrelevant logs.
+
+---
+
+### KQL Queries for Microsoft Defender XDR Advanced Hunting
+
+#### 1. Check Entra ID Sign-In Events for the User and Source IP
+
+Use `EntraIdSignInEvents` (which replaced `AADSignInEventsBeta` in Defender XDR) around `26/10/2026 11:39 UTC` to check authentication attempts, outcomes, and error codes from `82.34.244.83` or for `A12345`:
+
+```kql
+let startTime = datetime(2026-10-26T11:00:00Z);
+let endTime = datetime(2026-10-26T12:30:00Z);
+EntraIdSignInEvents
+| where Timestamp between (startTime .. endTime)
+| where IPAddress == "82.34.244.83" or AccountUpn contains "A12345" or AccountDisplayName contains "A12345"
+| project Timestamp, AccountUpn, IPAddress, Application, AuthenticationRequirement, ErrorCode, ResultType, DeviceName
+| order by Timestamp asc
+
+```
+
+*(Because the BYOD device is not registered to the user, `DeviceName` may be blank or reflect an unmanaged/unregistered state rather than a user-registered corporate device.)*
+
+#### 2. Count Attempt Volume and Bursts Around 11:39 UTC
+
+Check whether multiple attempts occurred in rapid succession around `11:39 UTC` without a lockout outcome:
+
+```kql
+let startTime = datetime(2026-10-26T11:30:00Z);
+let endTime = datetime(2026-10-26T11:50:00Z);
+EntraIdSignInEvents
+| where Timestamp between (startTime .. endTime)
+| where IPAddress == "82.34.244.83" or AccountUpn contains "A12345"
+| summarize AttemptCount = count(), Results = make_set(ResultType, 10), ErrorCodes = make_set(ErrorCode, 10) by bin(Timestamp, 1m), AccountUpn, IPAddress
+| order by Timestamp asc
+
+```
+
+#### 3. Pivot to Cloud App Activity (`CloudAppEvents`) for IP or Account Correlation
+
+If `CloudAppEvents` is populated in your Defender tenant, check whether `82.34.244.83` or `A12345` appears in cloud app events around the incident time:
+
+```kql
+let startTime = datetime(2026-10-26T11:00:00Z);
+let endTime = datetime(2026-10-26T12:30:00Z);
+CloudAppEvents
+| where Timestamp between (startTime .. endTime)
+| where IPAddress == "82.34.244.83" or AccountId contains "A12345" or AccountDisplayName contains "A12345"
+| project Timestamp, ActionType, Application, AccountId, IPAddress, DeviceType, OSPlatform, UserAgent
+| order by Timestamp asc
+
+```
+
+#### 4. Check Active Directory / Identity Logon Events (`IdentityLogonEvents`)
+
+If `CLIENT\A12345` has any correlated directory logon telemetry in Defender for Identity, query `IdentityLogonEvents` around the same window:
+
+```kql
+let startTime = datetime(2026-10-26T11:00:00Z);
+let endTime = datetime(2026-10-26T12:30:00Z);
+IdentityLogonEvents
+| where Timestamp between (startTime .. endTime)
+| where IPAddress == "82.34.244.83" or AccountName contains "A12345" or AccountUpn contains "A12345"
+| project Timestamp, ActionType, LogonType, AccountName, AccountDomain, IPAddress, DeviceName
+| order by Timestamp asc
+
+```
+
+---
+
+### How to Run and Verify Results in Defender
+
+1. Open the **Microsoft Defender portal** and go to **Hunting > Advanced hunting**.
+2. Paste one of the queries above, adjust the time range if needed (Defender Advanced Hunting retains data for up to 30 days by default), and select **Run query**.
+3. **Verification:** Confirm rows return with `Timestamp` near `2026-10-26T11:39:00Z` and `IPAddress == "82.34.244.83"` or matching `A12345`. If a table is empty or lacks mobile/installation/exploit fields, record that limitation in Jira rather than adding unrelated logs.
