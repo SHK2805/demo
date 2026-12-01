@@ -1,70 +1,71 @@
-
 ### HUNTING HYPOTHESIS & RISK
 
-**Hypothesis:** An attempt to register a passkey into a third-party password manager (such as LastPass) on corporate iOS device `iPhone_Device` for `CLIENT\A12345` from `192.168.1.174` around `04/11/2026 14:25 UTC` (`14:25AM` in the report likely denotes 24-hour `14:25` / 2:25 PM UTC) will fail (`Successful: Fail`) because third-party password manager apps cannot be downloaded onto the corporate iOS device due to lack of App Store or internet access, and no unauthorized passkey registration should appear in Microsoft Entra ID.
+**Hypothesis:** Nine failed or expired passkey authentication attempts against `CLIENT\A12345` from `192.168.1.172` (`iPhone_Device`) around `30/10/2026 15:45 UTC`, followed by a successful login on the 10th attempt (`Successful: Pass`), will appear in Microsoft Entra ID sign-in telemetry without triggering an account lockout because Entra Smart Lockout tracks failed password submissions rather than incomplete or expired passkey/strong-authentication prompts.
 
 **Key Risks:**
 
-* **Attempted Credential / Passkey Storage Off-Device:** If a user or attacker ever succeeded in placing a passkey into a cloud-synced third-party password manager, recovery from a compromised cloud vault or device would pose a major authentication risk. Here, lack of App Store and internet access on the corporate iPhone blocks third-party app installation and external passkey vault sync.
-* **Private IP & Missing Mobile Device Logs (`192.168.1.174`):** IP `192.168.1.174` is an RFC 1918 private address, indicating a local/internal or NAT/VPN network segment. Because no Mobile Threat Defense (MTD) or Defender for Mobile Endpoint is installed and mobile OS device logs are not shipped to the SIEM, local iOS app/App Store blocks and UI behavior are not directly logged centrally.
-* **Policy or Network Drift:** If an unexpected passkey registration event or unusual outbound connection from `192.168.1.174` appears around `14:25 UTC`, it would indicate a deviation from expected corporate iOS restrictions.
+* **Lockout Policy Misalignment & Prompt Fatigue:** Security teams may assume a password lockout threshold blocks accounts after repeated failed passkey prompts, whereas incomplete/expired passkey challenges do not increment the password failure counter. In real-world scenarios, repeated prompts can also create user fatigue if an attacker holds valid primary credentials.
+* **Private IP & BYOD Telemetry Blind Spot (`192.168.1.172`):** IP `192.168.1.172` is an RFC 1918 private address (local/lab network or NAT/VPN segment). Because the BYOD iOS device has no Mobile Threat Defense (MTD) or Defender for Mobile Endpoint installed and mobile OS device logs are not sent to Splunk or Defender, on-device Face ID/passcode failures, app installation attempts, and local iOS UI prompts are not directly visible in central security consoles.
+* **Alert Fatigue vs. True Abuse:** If 9 failed passkey attempts followed by a success occur on an unfamiliar IP or unapproved device, hunters must distinguish controlled Purple Team testing from an attacker probing valid credentials.
 
-> **Jira Logging Rule:** Whenever checked logs in Splunk, Defender, Entra, Intune, or other tools do not directly show installation attempts, exploits, or on-device iOS/App Store actions, note that explicitly in a Jira comment and omit irrelevant logs.
+> **Jira Logging Rule:** Whenever checked logs in Splunk, Defender, Entra, Intune, or any other tool do not directly show installation attempts, exploits, or on-device iOS passkey prompt internals, record that explicitly as a comment in Jira and omit irrelevant logs.
 
 ---
 
 ### WHERE TO LOOK (CONSOLE NAVIGATIONAL GUIDE)
 
 * **Microsoft Entra Admin Center:**
-* **Audit logs:** Navigate to **Entra ID > Monitoring & health > Audit logs**. Filter by target/actor `CLIENT\A12345` around `04/11/2026 14:25 UTC` and check for any passkey/FIDO2 credential registration, authentication method updates, or failed events.
-* **Sign-in logs:** Navigate to **Entra ID > Monitoring & health > Sign-in logs**. Filter by User (`CLIENT\A12345`), IP (`192.168.1.174`), and timestamp around `14:25 UTC` to verify whether any sign-in or passkey prompt occurred.
+* **Sign-in logs:** Navigate to **Entra ID > Monitoring & health > Sign-in logs**. Filter by User (`CLIENT\A12345`), IP address (`192.168.1.172`), and timestamp around `30/10/2026 15:45 UTC` to verify the sequence of 9 failed/interrupted passkey attempts and the 10th successful sign-in (`Successful: Pass`), along with status/error codes (such as strong authentication required/interrupted).
+* **Audit logs:** Navigate to **Entra ID > Monitoring & health > Audit logs** around `15:45 UTC` to verify no account lockout, password reset, or unexpected credential registration occurred.
+* **Password protection / Smart Lockout:** Navigate to **Entra ID > Protection > Authentication methods > Password protection** to confirm the configured lockout threshold and duration.
 
 
 * **Microsoft Intune Admin Center:**
-* Navigate to **Devices > All devices** (or **Devices > iOS/iPadOS > iOS/iPadOS devices**) and search for `iPhone_Device` or `CLIENT\A12345` to confirm device enrollment, compliance, and last check-in status.
+* Navigate to **Devices > All devices** (or **Devices > iOS/iPadOS > iOS/iPadOS devices**) and search for `iPhone_Device` or `CLIENT\A12345` to verify work profile/MAM status, compliance state, and last check-in time.
 
 
 * **Splunk & Microsoft Defender:**
-* **Splunk:** Search network, firewall, proxy, DHCP, or authentication logs for `192.168.1.174` and `CLIENT\A12345` around `04/11/2026 14:25 UTC` to check for any blocked or allowed traffic.
-* **Microsoft Defender (Advanced Hunting):** Query `EntraIdSignInEvents` (and `CloudAppEvents` / `IdentityLogonEvents` if applicable) for `A12345` and `192.168.1.174` around `14:25 UTC`.
+* **Splunk:** Search network, firewall, proxy, VPN, or authentication logs for `192.168.1.172` and `CLIENT\A12345` around `30/10/2026 15:45 UTC` to confirm the burst of authentication traffic.
+* **Microsoft Defender (Advanced Hunting):** Query `EntraIdSignInEvents` (and `CloudAppEvents` / `IdentityLogonEvents` if applicable) for `A12345` and `192.168.1.172` around `15:45 UTC` to inspect attempt counts, error codes, OS platform (`iOS`), and device trust state.
 
 
 
-*(Note: Because no MTD/Defender for Mobile Endpoint or mobile OS device logs are collected, none of these consoles will show local iOS installation attempts, exploits, or App Store prompts—record that in Jira.)*
+*(Note: Because mobile OS device logs and MTD/Defender for Mobile Endpoint are absent, none of these tools will show local iOS app installations, exploits, or on-device biometric/PIN prompt failures—document this limitation in Jira.)*
 
 ---
 
 ### WHERE TO LOOK FOR PROFILE
 
-In the **Microsoft Intune admin center** and **Microsoft Entra admin center**, review the policies governing `iPhone_Device` and passkey registration:
+In the **Microsoft Intune admin center** and **Microsoft Entra admin center**, review the iOS work profile and authentication policies governing `iPhone_Device`:
 
-1. **Intune iOS Configuration & Restrictions Profiles:** Go to **Devices > iOS/iPadOS > Configuration profiles** (and **Devices > iOS/iPadOS > Compliance policies**) to review restrictions covering App Store access, app installation, or device features on iOS.
-2. **Intune App Deployment / Enrollment Settings:** Go to **Apps > iOS/iPadOS apps** and **Devices > Enrollment > Enrollment restrictions** to confirm how managed apps and corporate iOS devices are controlled.
-3. **Entra Authentication Methods (Passkey / FIDO2):** Go to **Entra ID > Protection > Authentication methods** to verify passkey (FIDO2) policy settings, allowed authenticators/key restrictions, and whether passkey registration succeeded or failed for `CLIENT\A12345`.
+1. **Intune iOS Configuration & App Protection Policies:** Go to **Devices > iOS/iPadOS > Configuration profiles**, **Devices > iOS/iPadOS > Compliance policies**, and **Apps > Protection** (App Protection Policies) to verify the BYOD iOS work/app restrictions applied to `CLIENT\A12345`.
+2. **Intune Enrollment Settings:** Go to **Devices > Enrollment > Enrollment restrictions** to verify iOS BYOD enrollment rules.
+3. **Entra Authentication Methods & Conditional Access:** Go to **Entra ID > Protection > Authentication methods** (Passkey / FIDO2 and Microsoft Authenticator settings) and **Entra ID > Protection > Conditional Access** to confirm how passkey authentication and device/session controls are evaluated.
 
-*(If profile policies do not show installation attempts, exploits, or on-device actions, add a Jira comment noting this.)*
+*(If profile settings do not directly show installation attempts, exploits, or local iOS prompt behavior, note that in Jira.)*
 
 ---
 
 ### KIBANA / ELASTICSEARCH HUNTING SEARCHES
 
-If you search Kibana / Elasticsearch for correlated events around `04/11/2026 14:25 UTC`, scope your queries to the user, private IP, and time window:
+If you search Kibana / Elasticsearch for correlated authentication or network events around `30/10/2026 15:45 UTC`, filter on the user identity, private IP, and time window:
 
-* **Filter by source IP and time window:** Search for `192.168.1.174` between `2026-11-04T14:00:00Z` and `2026-11-04T15:00:00Z` to inspect any network or authentication traffic from that host.
-* **Filter by user identity:** Search for `A12345` or `CLIENT\A12345` around `14:25 UTC` to verify whether any authentication or credential registration event occurred.
-* **Check for blocked or failed events:** Filter for denied/failed/blocked status values near `14:25 UTC` matching `192.168.1.174` or `A12345`.
+* **Filter by source IP and time window:** Search for `192.168.1.172` between `2026-10-30T15:15:00Z` and `2026-10-30T16:15:00Z` to trace the 10-attempt sequence from the test device.
+* **Filter by user identity (`A12345`):** Search for `A12345` or `CLIENT\A12345` around `15:45 UTC` to verify the 9 failures followed by a single success (`Pass`).
+* **Check rapid retry intervals:** Group events by `1m` or `5m` intervals for `A12345` and `192.168.1.172` to confirm repeated failures did not trigger an account lock event.
 
-*(If Elasticsearch/Kibana indices contain no mobile device logs, installation attempts, or exploit telemetry, document that in Jira and omit irrelevant logs.)*
+*(If Elasticsearch/Kibana indices contain only network or sign-in metadata and lack mobile device logs, installation attempts, or exploit telemetry, note that in Jira and omit irrelevant logs.)*
 
 ---
 
 ### STEP-BY-STEP INVESTIGATION CHECKLIST
 
-* [ ] **Confirm test metadata:** Verify `CLIENT\A12345`, `iPhone_Device`, IP `192.168.1.174`, `04/11/2026 14:25 UTC` (confirming `14:25AM` refers to `14:25` UTC), and `Successful: Fail`.
-* [ ] **Check Entra audit and sign-in logs:** Confirm no new passkey/FIDO2 credential was registered for `CLIENT\A12345` and check for any sign-in events from `192.168.1.174` around `14:25 UTC`.
-* [ ] **Verify Intune device & policy state:** Check `iPhone_Device` in Intune and review iOS restrictions and Entra passkey settings.
-* [ ] **Check Splunk and Defender:** Search `192.168.1.174` and `CLIENT\A12345` around `14:25 UTC` for any network or identity correlation.
-* [ ] **Update Jira with scope notes:** Add a Jira comment wherever checked logs (Splunk, Defender, Entra, Intune, or other tools) do not directly show installation attempts, exploits, or on-device actions, and exclude irrelevant logs.
+* [ ] **Confirm report parameters:** Verify `CLIENT\A12345`, `iPhone_Device`, IP `192.168.1.172`, timestamp `30/10/2026 15:45 UTC`, and the sequence of 9 failed attempts followed by success on the 10th attempt (`Successful: Pass`).
+* [ ] **Inspect Entra sign-in logs:** Filter by `CLIENT\A12345` and `192.168.1.172` around `15:45 UTC` to confirm the 9 failed/interrupted passkey sign-in events, the 10th successful sign-in, and the exact error/interruption codes.
+* [ ] **Check Entra audit logs & Smart Lockout policy:** Verify the account remained unlocked and confirm that Entra Smart Lockout applies to password failures rather than incomplete/expired passkey challenges.
+* [ ] **Verify `iPhone_Device` in Intune:** Check device/work-profile status and iOS configuration/app protection policies without pulling unrelated logs.
+* [ ] **Correlate Splunk and Defender telemetry:** Query `192.168.1.172` and `A12345` around `15:45 UTC` to verify the attempt pattern.
+* [ ] **Record Jira comment & close:** Document the findings, explain why the account was not locked after 9 passkey failures, explicitly note where checked tools (Splunk, Defender, Entra, Intune) do not show installation attempts, exploits, or mobile device logs, and exclude irrelevant logs.
 
 ---
 
@@ -73,39 +74,31 @@ If you search Kibana / Elasticsearch for correlated events around `04/11/2026 14
 **Splunk SPL (adjust `index` and field names to your environment):**
 
 ```spl
-index=* ("192.168.1.174" OR "A12345" OR "CLIENT\\A12345") earliest="11/04/2026:14:00:00" latest="11/04/2026:15:00:00"
+index=* ("192.168.1.172" OR "A12345" OR "CLIENT\\A12345") earliest="10/30/2026:15:15:00" latest="10/30/2026:16:15:00"
 | stats count earliest(_time) as first_seen latest(_time) as last_seen values(sourcetype) as sourcetypes by src_ip user action status
+
+```
+
+To view the chronological sequence of the 9 failures and 10th success:
+
+```spl
+index=* ("192.168.1.172" OR "A12345" OR "CLIENT\\A12345") earliest="10/30/2026:15:30:00" latest="10/30/2026:16:00:00"
+| table _time sourcetype src_ip user action status message
+| sort 0 _time
 
 ```
 
 **Microsoft Defender XDR Advanced Hunting (KQL):**
 
 ```kql
-let startTime = datetime(2026-11-04T14:00:00Z);
-let endTime = datetime(2026-11-04T15:00:00Z);
+let startTime = datetime(2026-10-30T15:15:00Z);
+let endTime = datetime(2026-10-30T16:15:00Z);
 EntraIdSignInEvents
 | where Timestamp between (startTime .. endTime)
-| where IPAddress == "192.168.1.174" or AccountUpn contains "A12345" or AlternateSignInName contains "A12345"
+| where IPAddress == "192.168.1.172" or AccountUpn contains "A12345" or AlternateSignInName contains "A12345"
 | project Timestamp, AccountUpn, AlternateSignInName, IPAddress, Application, OSPlatform, DeviceName, DeviceTrustType, IsManaged, ErrorCode, ResultType, AuthenticationRequirement
 | order by Timestamp asc
 
 ```
 
 ---
-
-Here is a clear, concise Jira closing statement explaining why no logs appear for this test:
-
----
-
-### Jira Closing Comment
-
-**Investigation Summary & Closing Statement – Passkey Registration to Third-Party Password Manager (`CLIENT\A12345`)**
-
-* **Activity Reviewed:** Investigated the simulated passkey registration to a third-party password manager on `iPhone_Device` for user `CLIENT\A12345` from IP `192.168.1.174` around `04/11/2026 14:25 UTC` (`Successful: Fail`).
-* **Why No Logs Are Visible:**
-1. **Action Blocked Locally Before Cloud Authentication:** Because the corporate iOS device has no access to the App Store or the internet, third-party password managers (such as LastPass) cannot be downloaded or installed. As a result, the test never reached Microsoft Entra ID to attempt a passkey registration or sign-in, generating no Entra sign-in or audit events.
-2. **No Mobile Endpoint / Device Log Ingestion:** There is no Mobile Threat Defense (MTD) or Defender for Mobile Endpoint agent on the device, and mobile OS device logs are not collected or forwarded to Splunk or Defender. Consequently, local iOS restrictions, App Store blocks, installation attempts, and device-side actions are not captured in our SIEM or security portals.
-
-
-* **Jira Scope Note:** Checked logs across Splunk, Defender, Entra, and Intune do not directly show installation attempts, exploits, or on-device iOS activity. Unrelated logs have been excluded.
-* **Conclusion:** Expected control behavior (`Successful: Fail`). Third-party password manager installation and passkey registration were prevented, and no compromise occurred. Closing ticket.
