@@ -1,31 +1,5 @@
 # **Illumio VEN threat hunting – Microsoft Defender Advanced Hunting (KQL)**
 
-I recommend building this as a comprehensive, multi-table threat-hunting exercise rather than relying on a single query for `illumio-ven-ctl`.
-
-The objective is to identify **every relevant execution of Illumio VEN commands, the user or process responsible, associated network activity, changes made to the endpoint, and any suspicious activity surrounding the test execution.**
-
-Your attack evidence provides five investigation parameters:
-
-| Parameter           | Purpose                                                  |
-| ------------------- | -------------------------------------------------------- |
-| Hostname            | Identify the endpoint where the tester executed commands |
-| Username            | Identify the account responsible                         |
-| IP address          | Correlate endpoint and network activity                  |
-| Date and Time (UTC) | Establish the investigation window                       |
-| Command             | Identify the exact command or command family             |
-
-I would structure the hunt into these investigation areas:
-
-1. Illumio VEN command execution.
-2. Parent and child process activity.
-3. All command-line activity associated with the test.
-4. Illumio VEN service and process activity.
-5. File creation, modification and deletion.
-6. Registry and persistence changes (where applicable).
-7. Network connections and communication.
-8. Authentication and logon activity.
-9. Security control and agent tampering indicators.
-10. Post-execution activity and timeline correlation.
 
 ## **1. Investigation parameters**
 
@@ -622,15 +596,7 @@ and DeviceName contains TargetHost
 | sort by Timestamp asc
 ```
 
-Use this to investigate the full sequence of events surrounding the test.
 
-It is particularly useful for identifying events that would not be returned by an Illumio-only process search.
-
-Microsoft documents this multi-table investigation approach in its [Go Hunt guidance](https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-go-hunt?utm_source=chatgpt.com).&#x20;
-
-[image](https://www.google.com/s2/favicons?domain=https://learn.microsoft.com\&sz=32)
-
-Microsoft Learn
 
 
 
@@ -689,108 +655,4 @@ DeviceProcessEvents
 
 These searches help find activity even when the hostname or Illumio executable is not present in the event.
 
-# **4. Recommended investigation coverage matrix**
 
-This is how I would organise the evidence collection in your threat-hunting report.
-
-| Investigation            | Query      | Primary table         | Priority |
-| ------------------------ | ---------- | --------------------- | -------- |
-| VEN CLI execution        | TH01, TH02 | DeviceProcessEvents   | Critical |
-| Parent/child processes   | TH03       | DeviceProcessEvents   | Critical |
-| Tester command activity  | TH04       | DeviceProcessEvents   | Critical |
-| VEN network connections  | TH05       | DeviceNetworkEvents   | Critical |
-| Tester IP activity       | TH06, TH16 | DeviceNetworkEvents   | Critical |
-| File modifications       | TH07       | DeviceFileEvents      | High     |
-| Registry changes         | TH08       | DeviceRegistryEvents  | High     |
-| Endpoint security events | TH09       | DeviceEvents          | High     |
-| User authentication      | TH10       | DeviceLogonEvents     | High     |
-| Library loading          | TH11       | DeviceImageLoadEvents | Medium   |
-| Agent/service activity   | TH12       | DeviceProcessEvents   | High     |
-| Potential tampering      | TH13       | DeviceProcessEvents   | High     |
-| Shell/script activity    | TH14       | DeviceProcessEvents   | High     |
-| Full event timeline      | TH15       | Multiple tables       | Critical |
-| Username activity        | TH17       | DeviceProcessEvents   | High     |
-
-## **5. Important considerations to avoid missing evidence**
-
-There are several things I would specifically account for.
-
-**1. Do not hunt exclusively for&#x20;**`illumio-ven-ctl`**.**
-
-The CLI may invoke other processes, utilities or scripts. Searching only for the CLI executable could miss relevant activity.
-
-**2. Do not assume every command creates a network event.**
-
-A command might only query local agent state or configuration. Absence of network activity does not mean the command was not executed.
-
-**3. Account for operating system differences.**
-
-If the VEN is running on Linux:
-
-- Prioritise process, network and file telemetry.
-- Registry hunting is not applicable.
-- Check whether the relevant Linux endpoint telemetry is available in Defender.
-- Account for differences in executable names, shell processes and service management.
-
-**4. Account for process ID reuse.**
-
-Do not correlate events using PID alone. Use device identity, process ID and process creation time together. Microsoft specifically recommends this approach.&#x20;
-
-[image](https://www.google.com/s2/favicons?domain=https://learn.microsoft.com\&sz=32)
-
-Microsoft Learn
-
-
-
-**5. Check available event coverage.**
-
-A query returning zero results is not proof that an activity did not occur. Defender table availability, sensor coverage, retention and event collection all affect results. Check the Advanced Hunting schema and actual ActionType values in your tenant.&#x20;
-
-[image](https://www.google.com/s2/favicons?domain=https://learn.microsoft.com\&sz=32)
-
-Microsoft Learn+3
-
-
-
-# **6. My recommendation for your actual threat hunt**
-
-I would use the following execution order:
-
-1. **Establish the endpoint and tester identity**
-
-   Run TH10 and TH17. Confirm the account, device and remote session context.
-2. **Identify all Illumio commands**
-
-   Run TH01 and TH02. Compare the process command lines against the tester's supplied commands.
-3. **Establish process relationships**
-
-   Run TH03, TH04 and TH14. Identify parent processes, child processes and related shell activity.
-4. **Investigate agent changes**
-
-   Run TH07, TH08, TH09, TH11, TH12 and TH13.
-5. **Investigate network communication**
-
-   Run TH05, TH06 and TH16.
-6. **Build the final timeline**
-
-   Run TH15 and correlate the findings against the tester's exact UTC timestamps and commands.
-
-## **7. One important thing I need to make this genuinely comprehensive**
-
-The biggest missing piece is the actual list of commands your tester will execute.
-
-`illumio-ven-ctl` is the starting indicator, but I don't want to give you a generic query pack that misses commands because they invoke other binaries, use different arguments or interact with other VEN components.
-
-**Can you share the actual commands the tester will execute, or the test procedure containing those commands?**
-
-Also, are the target endpoints Linux, Windows, or both?
-
-With those details, I can build a second, command-by-command hunting pack that includes:
-
-- Every exact command and its argument variations.
-- Related operating system processes and utilities.
-- Expected process, file, network and system telemetry.
-- Additional KQL for indirect activity that would not contain `illumio-ven-ctl`.
-- A clear mapping between each test command, the evidence to collect and the relevant Defender table.
-
-That is the level of coverage I would aim for before declaring the threat hunt complete.
